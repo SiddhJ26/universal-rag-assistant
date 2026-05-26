@@ -1,0 +1,17 @@
+venv/
+venv310/
+
+__pycache__/
+*.pyc
+
+.env
+
+faiss_index.bin
+vector_index.json
+chunks.json
+documents.json
+metadata.json
+
+node_modules/
+
+.DS_Store
