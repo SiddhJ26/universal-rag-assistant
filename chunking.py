@@ -1,45 +1,51 @@
 import json
 
+from langchain_text_splitters import (
+    RecursiveCharacterTextSplitter
+)
+
 # -----------------------------------
 # LOAD DOCUMENTS
 # -----------------------------------
 
-with open("documents.json", "r", encoding="utf-8") as f:
+with open(
+    "documents.json",
+    "r",
+    encoding="utf-8"
+) as f:
+
     documents = json.load(f)
 
-print("TOTAL DOCUMENTS:")
+print("\nTOTAL DOCUMENTS:")
 print(len(documents))
 
-# -----------------------------------
-# CHUNKING FUNCTION
-# -----------------------------------
-
-def chunk_text(text, chunk_size=500, overlap=100):
-
-    chunks = []
-
-    start = 0
-
-    while start < len(text):
-
-        end = start + chunk_size
-
-        chunk = text[start:end]
-
-        # Clean whitespace
-        chunk = chunk.strip()
-
-        # Keep meaningful chunks only
-        if len(chunk) > 50:
-            chunks.append(chunk)
-
-        # Move with overlap
-        start += chunk_size - overlap
-
-    return chunks
 
 # -----------------------------------
-# CREATE ALL CHUNKS
+# TEXT SPLITTER
+# -----------------------------------
+
+text_splitter = (
+    RecursiveCharacterTextSplitter(
+
+        chunk_size=1200,
+
+        chunk_overlap=200,
+
+        separators=[
+
+            "\n\n",
+            "\n",
+            ". ",
+            " ",
+            ""
+
+        ]
+    )
+)
+
+
+# -----------------------------------
+# CREATE CHUNKS
 # -----------------------------------
 
 all_chunks = []
@@ -52,44 +58,66 @@ for doc in documents:
 
     content = doc["content"]
 
-    # Generate chunks
-    chunks = chunk_text(content)
+    chunks = text_splitter.split_text(
+        content
+    )
 
     for chunk in chunks:
 
+        chunk = chunk.strip()
+
+        if len(chunk) < 50:
+            continue
+
         all_chunks.append({
+
             "id": chunk_id,
+
             "url": url,
+
             "chunk": chunk
+
         })
 
         chunk_id += 1
 
+
 # -----------------------------------
-# PRINT STATS
+# STATS
 # -----------------------------------
 
 print("\nTOTAL CHUNKS:")
 print(len(all_chunks))
 
-# -----------------------------------
-# SHOW SAMPLE CHUNK
-# -----------------------------------
-
 print("\nSAMPLE CHUNK:\n")
 
-print(all_chunks[0]["chunk"])
+if len(all_chunks) > 0:
+
+    print(all_chunks[0]["chunk"])
+
+else:
+
+    print("No chunks generated!")
+
 
 # -----------------------------------
 # SAVE CHUNKS
 # -----------------------------------
 
-with open("chunks.json", "w", encoding="utf-8") as f:
+with open(
+    "chunks.json",
+    "w",
+    encoding="utf-8"
+) as f:
 
     json.dump(
+
         all_chunks,
+
         f,
+
         indent=2,
+
         ensure_ascii=False
     )
 

@@ -1,165 +1,284 @@
-// ===========================================
-// RAG CHATBOT — CLIENT LOGIC
-// ===========================================
+const ingestBtn = document.getElementById(
+  "ingestBtn"
+);
 
-const API_BASE = window.location.origin;
-const chatArea = document.getElementById('chat-area');
-const questionInput = document.getElementById('question-input');
-const sendBtn = document.getElementById('send-btn');
-const welcomeScreen = document.getElementById('welcome-screen');
-const typingIndicator = document.getElementById('typing-indicator');
+const sendBtn = document.getElementById(
+  "sendBtn"
+);
 
-// ---- STATE ----
-let isLoading = false;
-let chatHistory = [];
-// ---- SEND QUESTION ----
-async function askQuestion(query) {
-  if (!query.trim() || isLoading) return;
+const urlInput = document.getElementById(
+  "urlInput"
+);
 
-  // Hide welcome screen
-  if (welcomeScreen) {
-    welcomeScreen.style.display = 'none';
+const questionInput = document.getElementById(
+  "questionInput"
+);
+
+const chatBox = document.getElementById(
+  "chatBox"
+);
+
+const ingestStatus = document.getElementById(
+  "ingestStatus"
+);
+
+
+// -----------------------------------
+// ADD MESSAGE TO CHAT
+// -----------------------------------
+
+function addMessage(
+  text,
+  role,
+  sources = []
+) {
+
+  const emptyState = document.querySelector(
+    ".empty-state"
+  );
+
+  if (emptyState) {
+
+    emptyState.remove();
   }
 
-  // Add user message
-  appendMessage('user', query);
+  const messageDiv =
+    document.createElement("div");
 
-  // Clear input
-  questionInput.value = '';
-  questionInput.focus();
-
-  // Show typing indicator
-  setLoading(true);
-
-  try {
-    const response = await fetch(`${API_BASE}/ask`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: query ,history: chatHistory}),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Server error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    chatHistory.push({
-      role: "user",
-      content: query
-    });
-
-    chatHistory.push({
-      role: "assistant",
-      content: data.answer
-    });
-
-    // Hide typing indicator
-    setLoading(false);
-
-    // Add AI response with sources
-    appendMessage('ai', data.answer, data.sources || []);
-
-  } catch (error) {
-    setLoading(false);
-    appendMessage('ai', `⚠️ Something went wrong.\n\n${error.message}\n\nMake sure the backend is running on ${API_BASE}`, [], true);
-  }
-}
-
-// ---- APPEND MESSAGE TO CHAT ----
-function appendMessage(role, text, sources = [], isError = false) {
-  const messageDiv = document.createElement('div');
-  messageDiv.className = `message ${role}`;
-
-  const avatarIcon = role === 'user' ? '👤' : '🤖';
-
-  let sourcesHTML = '';
-  if (sources.length > 0) {
-    const uniqueSources = [...new Set(sources)];
-    sourcesHTML = `
-      <div class="message-sources">
-        ${uniqueSources.map(url => {
-          // Extract a clean label from the URL
-          const label = url.replace(/https?:\/\//, '').replace(/\/$/, '');
-          return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="source-tag">${truncate(label, 35)}</a>`;
-        }).join('')}
-      </div>
-    `;
-  }
-
-  const bubbleClass = isError ? 'message-bubble error-bubble' : 'message-bubble';
+  messageDiv.classList.add(
+    "message",
+    role
+  );
 
   messageDiv.innerHTML = `
-    <div class="message-avatar">${avatarIcon}</div>
-    <div class="message-content">
-      <div class="${bubbleClass}">${escapeHTML(text.trim())}</div>
-      ${sourcesHTML}
-    </div>
+    <p>${text}</p>
   `;
 
-  if (typingIndicator) {
-    chatArea.insertBefore(messageDiv, typingIndicator);
-  } else {
-    chatArea.appendChild(messageDiv);
+  // -----------------------------------
+  // SOURCES
+  // -----------------------------------
+
+  if (
+    sources &&
+    sources.length > 0
+  ) {
+
+    const sourcesDiv =
+      document.createElement("div");
+
+    sourcesDiv.classList.add(
+      "sources"
+    );
+
+    sourcesDiv.innerHTML =
+      "<strong>Sources:</strong>";
+
+    sources.forEach(source => {
+
+      const link =
+        document.createElement("a");
+
+      link.href = source;
+
+      link.target = "_blank";
+
+      link.innerText = source;
+
+      sourcesDiv.appendChild(link);
+    });
+
+    messageDiv.appendChild(
+      sourcesDiv
+    );
   }
-  scrollToBottom();
+
+  chatBox.appendChild(messageDiv);
+
+  chatBox.scrollTop =
+    chatBox.scrollHeight;
 }
 
-// ---- LOADING STATE ----
-function setLoading(loading) {
-  isLoading = loading;
-  sendBtn.disabled = loading;
 
-  if (loading) {
-    typingIndicator.classList.add('visible');
-    scrollToBottom();
-  } else {
-    typingIndicator.classList.remove('visible');
+// -----------------------------------
+// INGEST WEBSITE
+// -----------------------------------
+
+ingestBtn.addEventListener(
+  "click",
+  async () => {
+
+    const url = urlInput.value;
+
+    if (!url) return;
+
+    try {
+
+      ingestStatus.innerText =
+        "Ingesting website...";
+
+      const response =
+        await fetch(
+          "http://127.0.0.1:8000/ingest",
+          {
+            method: "POST",
+
+            headers: {
+              "Content-Type":
+              "application/json"
+            },
+
+            body: JSON.stringify({
+              url: url
+            })
+          }
+        );
+
+      const data =
+        await response.json();
+
+      ingestStatus.innerText =
+        data.message;
+
+    } catch (error) {
+
+      ingestStatus.innerText =
+        "Failed to ingest website.";
+    }
+  }
+);
+
+
+// -----------------------------------
+// SEND QUESTION (STREAMING)
+// -----------------------------------
+
+async function sendQuestion() {
+
+  const question =
+    questionInput.value.trim();
+
+  if (!question) return;
+
+  addMessage(
+    question,
+    "user"
+  );
+
+  questionInput.value = "";
+
+  try {
+
+    const response =
+      await fetch(
+        "http://127.0.0.1:8000/stream",
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type":
+            "application/json"
+          },
+
+          body: JSON.stringify({
+            question: question
+          })
+        }
+      );
+
+    // Remove empty state if present
+
+    const emptyState =
+      document.querySelector(
+        ".empty-state"
+      );
+
+    if (emptyState) {
+      emptyState.remove();
+    }
+
+    // Create empty AI message
+
+    const messageDiv =
+      document.createElement("div");
+
+    messageDiv.classList.add(
+      "message",
+      "ai"
+    );
+
+    const paragraph =
+      document.createElement("p");
+
+    messageDiv.appendChild(
+      paragraph
+    );
+
+    chatBox.appendChild(
+      messageDiv
+    );
+
+    // Read stream
+
+    const reader =
+      response.body.getReader();
+
+    const decoder =
+      new TextDecoder();
+
+    let fullText = "";
+
+    while (true) {
+
+      const {
+        done,
+        value
+      } = await reader.read();
+
+      if (done) break;
+
+      const chunk =
+        decoder.decode(value);
+
+      fullText += chunk;
+
+      paragraph.innerText =
+        fullText;
+
+      chatBox.scrollTop =
+        chatBox.scrollHeight;
+    }
+
+  } catch (error) {
+
+    console.error(error);
+
+    addMessage(
+      "Error getting response.",
+      "ai"
+    );
   }
 }
+// -----------------------------------
+// BUTTON CLICK
+// -----------------------------------
 
-// ---- SCROLL ----
-function scrollToBottom() {
-  requestAnimationFrame(() => {
-    chatArea.scrollTop = chatArea.scrollHeight;
-  });
-}
+sendBtn.addEventListener(
+  "click",
+  sendQuestion
+);
 
-// ---- UTILITIES ----
-function escapeHTML(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
 
-function truncate(str, max) {
-  return str.length > max ? str.substring(0, max) + '…' : str;
-}
+// -----------------------------------
+// ENTER KEY SUPPORT
+// -----------------------------------
 
-// ---- EVENT LISTENERS ----
+questionInput.addEventListener(
+  "keydown",
+  (e) => {
 
-// Send button click
-sendBtn.addEventListener('click', () => {
-  askQuestion(questionInput.value);
-});
+    if (e.key === "Enter") {
 
-// Enter key to send (Shift+Enter for newline)
-questionInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    askQuestion(questionInput.value);
+      sendQuestion();
+    }
   }
-});
-
-// Suggestion chips
-document.querySelectorAll('.suggestion-chip').forEach(chip => {
-  chip.addEventListener('click', () => {
-    const query = chip.textContent.trim();
-    questionInput.value = query;
-    askQuestion(query);
-  });
-});
-
-// Auto-focus input on load
-window.addEventListener('load', () => {
-  questionInput.focus();
-});
+);

@@ -1,83 +1,86 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
+
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RAG Chatbot — Ask Anything About FastAPI</title>
-  <meta name="description" content="AI-powered chatbot using Retrieval-Augmented Generation to answer questions about FastAPI documentation." />
-  <link rel="stylesheet" href="/frontend/styles.css" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>" />
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+  />
+
+  <title>
+    RAG Website QA Assistant
+  </title>
+
+  <link
+    rel="stylesheet"
+    href="styles.css"
+  />
+
 </head>
+
 <body>
 
-  <div id="app">
+  <div class="container">
 
-    <!-- ======= HEADER ======= -->
-    <header class="header">
-      <div class="header-left">
-        <div class="header-logo">🤖</div>
-        <div class="header-info">
-          <h1>RAG Chatbot</h1>
-          <p>FastAPI Docs · TinyLlama · FAISS</p>
-        </div>
-      </div>
-      <div class="header-status" id="status-badge">
-        <span class="status-dot"></span>
-        <span>Online</span>
-      </div>
-    </header>
+    <h1>
+      RAG Website QA Assistant
+    </h1>
 
-    <!-- ======= CHAT AREA ======= -->
-    <div class="chat-area" id="chat-area">
+    <!-- WEBSITE INGESTION -->
 
-      <!-- Welcome Screen -->
-      <div class="welcome" id="welcome-screen">
-        <div class="welcome-icon">✨</div>
-        <h2>What would you like to know?</h2>
-        <p>I'm a RAG-powered AI trained on FastAPI documentation. Ask me anything and I'll find the answer from the docs.</p>
+    <div class="ingest-section">
 
-        <div class="suggestions">
-          <button class="suggestion-chip" id="chip-1">What is FastAPI?</button>
-          <button class="suggestion-chip" id="chip-2">How do I create a path parameter?</button>
-          <button class="suggestion-chip" id="chip-3">What is dependency injection?</button>
-          <button class="suggestion-chip" id="chip-4">How does request validation work?</button>
-        </div>
-      </div>
+      <input
+        type="text"
+        id="urlInput"
+        placeholder="Enter website URL..."
+      />
 
-      <!-- Typing Indicator -->
-      <div class="typing-indicator" id="typing-indicator">
-        <div class="message-avatar">🤖</div>
-        <div class="typing-bubble">
-          <span class="typing-dot"></span>
-          <span class="typing-dot"></span>
-          <span class="typing-dot"></span>
-        </div>
+      <button id="ingestBtn">
+        Ingest Website
+      </button>
+
+      <p id="ingestStatus"></p>
+
+    </div>
+
+    <!-- CHAT AREA -->
+
+    <div
+      class="chat-box"
+      id="chatBox"
+    >
+
+      <div class="empty-state">
+
+        Ask questions about the website...
+
       </div>
 
     </div>
 
-    <!-- ======= INPUT BAR ======= -->
-    <div class="input-area">
-      <div class="input-wrapper">
-        <input
-          type="text"
-          id="question-input"
-          placeholder="Ask a question about FastAPI..."
-          autocomplete="off"
-          spellcheck="true"
-        />
-        <button id="send-btn" aria-label="Send message">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="22" y1="2" x2="11" y2="13"></line>
-            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-          </svg>
-        </button>
-      </div>
-      <div class="input-hint">Press Enter to send · Powered by TinyLlama + FAISS</div>
+    <!-- QUESTION INPUT -->
+
+    <div class="input-section">
+
+      <input
+        type="text"
+        id="questionInput"
+        placeholder="Ask a question..."
+      />
+
+      <button id="sendBtn">
+        Send
+      </button>
+
     </div>
 
   </div>
 
-  <script src="/frontend/script.js"></script>
+  <script src="script.js"></script>
+
 </body>
 </html>

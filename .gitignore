@@ -7,11 +7,20 @@ __pycache__/
 .env
 
 faiss_index.bin
+faiss.index
 vector_index.json
 chunks.json
 documents.json
 metadata.json
+temp_url.txt
 
 node_modules/
 
 .DS_Store
+
+# VS Code
+.vscode/
+
+# HuggingFace cache (if stored inside project)
+hf_cache/
+cache/

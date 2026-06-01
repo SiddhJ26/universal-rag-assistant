@@ -1,133 +1,298 @@
-import requests
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
 import json
+import requests
 
-# Starting website
-base_url = "https://fastapi.tiangolo.com/"
+from bs4 import BeautifulSoup
+from urllib.parse import urljoin, urlparse
 
-# Track visited pages
-visited = set()
+from collections import deque
 
-# Queue for pages to crawl
-to_visit = [base_url]
 
-# Limit number of pages
-max_pages = 5
+# -----------------------------------
+# EXTRACT CLEAN TEXT
+# -----------------------------------
 
-# Store extracted documents
-documents = []
-
-# Crawl pages
-while to_visit and len(visited) < max_pages:
-
-    # Get next URL
-    current_url = to_visit.pop(0)
-
-    # Skip already visited pages
-    if current_url in visited:
-        continue
-
-    print(f"\nCrawling: {current_url}")
-
-    visited.add(current_url)
+def extract_text(url):
 
     try:
 
-        # Download webpage
-        response = requests.get(current_url)
+        headers = {
+            "User-Agent":
+            "Mozilla/5.0"
+        }
 
-        # Parse HTML
-        soup = BeautifulSoup(response.text, "html.parser")
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=10
+        )
 
-        print("Page Title:", soup.title.text)
+        soup = BeautifulSoup(
+            response.text,
+            "html.parser"
+        )
 
-        # -------------------------------
-        # REMOVE UNWANTED TAGS
-        # -------------------------------
-        for script in soup(["script", "style", "nav", "footer"]):
-            script.extract()
+        # -----------------------------------
+        # REMOVE NOISY TAGS
+        # -----------------------------------
 
-        # -------------------------------
-        # EXTRACT INTERNAL LINKS
-        # -------------------------------
-        links = soup.find_all("a")
+        for tag in soup([
 
-        for link in links:
+            "script",
+            "style",
+            "nav",
+            "footer",
+            "header",
+            "aside",
+            "noscript",
+            "svg",
+            "img",
+            "button",
+            "form"
 
-            href = link.get("href")
+        ]):
 
-            if href:
+            tag.decompose()
 
-                # Convert relative URLs to full URLs
-                full_url = urljoin(base_url, href)
+        # -----------------------------------
+        # PRESERVE HTML STRUCTURE
+        # -----------------------------------
 
-                # Keep only internal FastAPI links
-                if (
-                    "fastapi.tiangolo.com" in full_url
-                    and full_url not in visited
-                ):
+        text = soup.get_text(
+            separator="\n"
+        )
 
-                    to_visit.append(full_url)
+        # -----------------------------------
+        # CLEAN TEXT
+        # -----------------------------------
 
-        # Remove duplicate URLs
-        to_visit = list(set(to_visit))
-
-        # -------------------------------
-        # EXTRACT CLEAN TEXT
-        # -------------------------------
-        page_text = soup.get_text(separator="\n")
-
-        # Split into lines
-        lines = page_text.splitlines()
+        lines = text.splitlines()
 
         cleaned_lines = []
 
         for line in lines:
 
-            # Remove extra spaces
             line = line.strip()
 
-            # Keep meaningful lines only
-            if len(line) > 30:
-                cleaned_lines.append(line)
+            if not line or len(line) < 3:
+                continue
 
-        # Combine cleaned text
-        page_text = "\n".join(cleaned_lines)
+            cleaned_lines.append(line)
 
-        # -------------------------------
-        # PRINT SAMPLE
-        # -------------------------------
-        print("\nPAGE TEXT SAMPLE:\n")
-        print(page_text[:500])
+        cleaned_text = "\n\n".join(cleaned_lines)
 
-        # -------------------------------
-        # STORE DOCUMENT
-        # -------------------------------
-        documents.append({
-            "url": current_url,
-            "content": page_text
-        })
+        return cleaned_text
 
     except Exception as e:
-        print("Error:", e)
 
-# -------------------------------
-# SAVE DOCUMENTS TO JSON
-# -------------------------------
-with open("documents.json", "w", encoding="utf-8") as f:
+        print(f"Failed to crawl {url}")
 
-    json.dump(
-        documents,
-        f,
-        indent=2,
-        ensure_ascii=False
+        print(e)
+
+        return ""
+
+
+# -----------------------------------
+# EXTRACT INTERNAL LINKS
+# -----------------------------------
+
+def extract_links(base_url, soup):
+
+    links = set()
+
+    parsed_base = urlparse(
+        base_url
+    ).netloc
+
+    for a_tag in soup.find_all(
+        "a",
+        href=True
+    ):
+
+        href = a_tag["href"]
+
+        full_url = urljoin(
+            base_url,
+            href
+        )
+
+        parsed = urlparse(
+            full_url
+        )
+
+        # -----------------------------------
+        # INTERNAL LINKS ONLY
+        # -----------------------------------
+
+        if parsed.netloc == parsed_base:
+
+            # Remove URL fragments
+
+            clean_url = (
+                parsed.scheme
+                + "://"
+                + parsed.netloc
+                + parsed.path
+            )
+
+            links.add(clean_url)
+
+    return links
+
+
+# -----------------------------------
+# BFS RECURSIVE CRAWLER
+# -----------------------------------
+
+def crawl_website(
+    start_url,
+    max_pages=60
+):
+
+    visited = set()
+
+    queue = deque([start_url])
+
+    documents = []
+
+    while queue and len(visited) < max_pages:
+
+        url = queue.popleft()
+
+        if url in visited:
+
+            continue
+
+        print(f"\nCrawling: {url}")
+
+        visited.add(url)
+
+        try:
+
+            headers = {
+                "User-Agent":
+                "Mozilla/5.0"
+            }
+
+            response = requests.get(
+                url,
+                headers=headers,
+                timeout=10
+            )
+
+            soup = BeautifulSoup(
+                response.text,
+                "html.parser"
+            )
+
+            # -----------------------------------
+            # EXTRACT CLEAN TEXT
+            # -----------------------------------
+
+            text = extract_text(url)
+
+            if len(text) > 200:
+
+                documents.append({
+
+                    "url": url,
+
+                    "content": text
+
+                })
+
+            # -----------------------------------
+            # EXTRACT INTERNAL LINKS
+            # -----------------------------------
+
+            links = extract_links(
+                url,
+                soup
+            )
+
+            # -----------------------------------
+            # PRIORITY CRAWLING
+            # -----------------------------------
+
+            priority_links = []
+
+            normal_links = []
+
+            for link in links:
+
+                if link in visited:
+
+                    continue
+
+                lower_link = link.lower()
+
+                # Prioritize important AI docs
+
+                if any(keyword in lower_link for keyword in [
+
+                    "langgraph",
+                    "agent",
+                    "memory",
+                    "retrieval",
+                    "tool",
+                    "overview"
+
+                ]):
+
+                    priority_links.append(link)
+
+                else:
+
+                    normal_links.append(link)
+
+            # Add priority links first
+
+            for link in priority_links:
+
+                queue.appendleft(link)
+
+            for link in normal_links:
+
+                queue.append(link)
+
+        except Exception as e:
+
+            print(f"Error: {e}")
+
+    return documents
+
+
+# -----------------------------------
+# MAIN
+# -----------------------------------
+
+if __name__ == "__main__":
+
+    with open(
+        "temp_url.txt",
+        "r",
+        encoding="utf-8"
+    ) as f:
+
+        url = f.read().strip()
+
+    documents = crawl_website(
+        url,
+        max_pages=60
     )
 
-# -------------------------------
-# FINAL OUTPUT
-# -------------------------------
-print("\nTOTAL DOCUMENTS SAVED:")
-print(len(documents))
+    with open(
+        "documents.json",
+        "w",
+        encoding="utf-8"
+    ) as f:
 
-print("\nDocuments saved successfully!")
+        json.dump(
+            documents,
+            f,
+            indent=2,
+            ensure_ascii=False
+        )
+
+    print(
+        f"\nSaved {len(documents)} pages!"
+    )
