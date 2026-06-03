@@ -26,7 +26,7 @@ print(len(chunks))
 # -----------------------------------
 
 model = SentenceTransformer(
-    "all-MiniLM-L6-v2",
+    "BAAI/bge-base-en-v1.5",
     device="cuda"
 )
 
@@ -51,7 +51,9 @@ for chunk in chunks:
 print("\nGenerating embeddings...")
 
 embeddings = model.encode(
-    chunk_texts
+    chunk_texts,
+    normalize_embeddings=True,
+    show_progress_bar=True
 )
 
 print(

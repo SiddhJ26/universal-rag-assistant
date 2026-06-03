@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-
+from database_helper import create_website
 from pydantic import BaseModel
 
 import subprocess
@@ -74,7 +74,20 @@ def ingest_website(
 ):
 
     try:
+        website_name=(
+            request.url
+            .replace("https://", "")
+            .replace("http://", "")
+            .split("/")[0]
+        )
 
+        website_id=create_website(
+            website_name,
+            request.url
+        )
+        print(
+            f"Createed website with ID: {website_id}"
+        )
         with open("temp_url.txt", "w", encoding="utf-8") as f:
             f.write(request.url)
 

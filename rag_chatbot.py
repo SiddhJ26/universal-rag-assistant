@@ -104,7 +104,7 @@ load_indexes()
 print("Loading embedding model...")
 
 embedding_model = SentenceTransformer(
-    "all-MiniLM-L6-v2",
+    "BAAI/bge-base-en-v1.5",
     device="cuda"
 )
 
@@ -164,7 +164,7 @@ print("LLM loaded successfully!")
 
 def retrieve(
     query,
-    top_k=5
+    top_k=2
 ):
     if index is None or bm25 is None:
 
@@ -174,7 +174,8 @@ def retrieve(
     # ------------------------------
 
     query_embedding = embedding_model.encode(
-        [query]
+        [query],
+        normalize_embeddings=True
     )
 
     query_embedding = np.array(
@@ -347,7 +348,7 @@ def build_messages(
     chat_history
 ):
 
-    recent_history = chat_history[-6:]
+    recent_history = []
 
     messages = [
 
@@ -460,7 +461,9 @@ def generate_answer(
     # -----------------------------------
     # TOKENIZE
     # -----------------------------------
-
+    print("\nFINAL PROMPT:\n")
+    print(text[:5000])
+    print("\n" + "="*100)
     inputs = tokenizer(
         text,
         return_tensors="pt"
@@ -513,7 +516,11 @@ def generate_answer(
         "content": answer
     })
 
-    return answer, sources
+    unique_sources = list(
+    dict.fromkeys(sources)
+    )
+
+    return answer, unique_sources
 
 
 # -----------------------------------
@@ -594,7 +601,7 @@ def stream_answer(
 
         streamer=streamer,
 
-        max_new_tokens=120,
+        max_new_tokens=250,
 
         temperature=0.0,
 
@@ -632,6 +639,22 @@ def stream_answer(
         full_response += token
 
         yield token
+
+# ------------------------
+# SEND SOURCES
+# ------------------------
+
+    unique_sources = list(
+        dict.fromkeys(sources)
+    )
+
+    if unique_sources:
+
+        yield "\n\nSources:\n"
+
+        for source in unique_sources:
+
+            yield f"- {source}\n"
 
     # -----------------------------------
     # SAVE MEMORY
