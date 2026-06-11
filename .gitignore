@@ -1,26 +1,45 @@
-venv/
-venv310/
-
+# Python
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 
+# Virtual Environment
+venv/
+venv310/
 .env
 
-faiss_index.bin
-faiss.index
-vector_index.json
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated RAG Data
 chunks.json
 documents.json
 metadata.json
-temp_url.txt
+faiss.index
+faiss_index.bin
+vector_index.json
 
+# Website-specific indexes
+indexes/*.faiss
+indexes/*.json
+
+# Temporary files
+temp_url.txt
+cache/
+hf_cache/
+
+# Node
 node_modules/
 
+# OS files
 .DS_Store
+Thumbs.db
 
 # VS Code
 .vscode/
-
-# HuggingFace cache (if stored inside project)
-hf_cache/
-cache/
+rag.db
+# Logs
+*.log

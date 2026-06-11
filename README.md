@@ -1,73 +1,121 @@
-# Universal RAG-Based QA Assistant
+# Universal RAG-Based Learning Assistant
 
-An AI-powered Retrieval-Augmented Generation (RAG) system capable of:
+A Retrieval-Augmented Generation (RAG) system that can crawl websites, build searchable knowledge bases, and answer questions using hybrid retrieval and large language models.
 
-- Crawling websites
-- Extracting and chunking content
-- Creating semantic embeddings
-- Storing vectors using FAISS
-- Answering questions using LLMs
-- Supporting dynamic website ingestion
+The system supports dynamic website ingestion, multi-website knowledge management, semantic search, reranking, and grounded answer generation with source citations.
 
 ---
 
 # Features
 
-- Dynamic website crawling
-- Semantic search using FAISS
-- GPU-accelerated inference
-- FastAPI backend
-- Interactive frontend UI
-- Streaming responses
-- Metadata-aware retrieval
+* Dynamic website crawling and ingestion
+* Multi-page recursive crawling
+* Intelligent content extraction and cleaning
+* Chunking with metadata preservation
+* Semantic search using FAISS
+* Keyword search using BM25
+* Hybrid Retrieval (FAISS + BM25)
+* Reciprocal Rank Fusion (RRF)
+* CrossEncoder reranking
+* Multi-website knowledge bases
+* SQLite-based website management
+* Source-grounded responses
+* Streaming answer generation
+* FastAPI backend
+* Interactive frontend interface
+* GPU-accelerated embedding and reranking
 
 ---
 
 # Tech Stack
 
 ## Backend
-- Python
-- FastAPI
-- FAISS
-- Sentence Transformers
-- Transformers
-- BeautifulSoup
+
+* Python
+* FastAPI
+* SQLite
+* FAISS
+* rank-bm25
+* Sentence Transformers (BAAI/bge-base-en-v1.5)
+* CrossEncoder (ms-marco-MiniLM-L-6-v2)
+* Transformers
+* BeautifulSoup
+* Requests
+
+## Retrieval Pipeline
+
+* Dense Retrieval (FAISS)
+* Sparse Retrieval (BM25)
+* Reciprocal Rank Fusion (RRF)
+* CrossEncoder Reranking
 
 ## Frontend
-- HTML/CSS/JS (current)
-- React frontend (in progress)
+
+* HTML
+* CSS
+* JavaScript
 
 ---
 
-# Project Architecture
+# System Architecture
 
 ```text
-User Question
-↓
-Retriever
-↓
-FAISS Vector Search
-↓
-Relevant Chunks
-↓
+Website URL
+    ↓
+Crawler
+    ↓
+Content Extraction
+    ↓
+Chunking
+    ↓
+Embedding Generation
+    ↓
+SQLite + FAISS Storage
+
+User Query
+    ↓
+Hybrid Retrieval
+(FAISS + BM25)
+    ↓
+Reciprocal Rank Fusion
+    ↓
+CrossEncoder Reranking
+    ↓
+Top Relevant Chunks
+    ↓
 LLM Generation
-↓
-Grounded Response
+    ↓
+Grounded Response + Sources
 ```
 
 ---
 
-# Current Goals
+# Key Capabilities
 
-- Universal website ingestion
-- Recursive crawling
-- Better retrieval grounding
-- Streaming chat UI
-- Source citations
+## Website Ingestion
+
+* Crawl and index external websites
+* Build independent knowledge bases
+* Store chunks and metadata in SQLite
+* Generate website-specific FAISS indexes
+
+## Retrieval
+
+* Hybrid retrieval combining semantic and keyword search
+* RRF-based result fusion
+* CrossEncoder reranking for improved relevance
+* Metadata-aware retrieval
+
+## Question Answering
+
+* Grounded responses using retrieved context
+* Source attribution
+* Multi-turn conversations
+* Streaming responses
 
 ---
 
-# Run Locally
+# Running Locally
 
 ## Activate Environment
 
@@ -75,19 +123,19 @@ Grounded Response
 venv310\Scripts\activate
 ```
 
-## Install Requirements
+## Install Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Run Backend
+## Start Backend
 
 ```bash
-uvicorn app:app --reload
+uvicorn main:app --reload
 ```
 
-## Open Frontend
+## Open Application
 
 ```text
 http://127.0.0.1:8000/ui
@@ -95,13 +143,28 @@ http://127.0.0.1:8000/ui
 
 ---
 
+# Evaluation
+
+The system is evaluated using:
+
+* Fact Retrieval Questions
+* Multi-hop Questions
+* False-Premise Questions
+* Time-Sensitive Questions
+* Unanswerable Questions
+* Retrieval Faithfulness Tests
+
+---
+
 # Future Improvements
 
-- Recursive multi-page crawling
-- LangGraph agents
-- Tool-calling support
-- Multi-website knowledge bases
-- Evaluation pipelines (RAGAS)
+* Gemini/OpenAI integration
+* LangGraph agents
+* Query rewriting and typo correction
+* Advanced chunking strategies
+* RAGAS evaluation pipeline
+* Multi-modal document ingestion
+* React frontend
 
 ---
 

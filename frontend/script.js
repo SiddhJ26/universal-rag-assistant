@@ -21,6 +21,9 @@ const chatBox = document.getElementById(
 const ingestStatus = document.getElementById(
   "ingestStatus"
 );
+const websiteSelect = document.getElementById(
+  "websiteSelect"
+);
 
 
 // -----------------------------------
@@ -98,7 +101,45 @@ function addMessage(
     chatBox.scrollHeight;
 }
 
+async function loadWebsites() {
+  console.log("loadWebsites called");
+  try {
 
+    const response =
+      await fetch(
+        "http://127.0.0.1:8000/websites"
+      );
+
+    const websites =
+      await response.json();
+
+    websiteSelect.innerHTML = "";
+
+    websites.forEach(site => {
+
+      const option =
+        document.createElement(
+          "option"
+        );
+
+      option.value = site.id;
+
+      option.textContent =
+        site.name;
+
+      websiteSelect.appendChild(
+        option
+      );
+    });
+
+  } catch (error) {
+
+    console.error(
+      "Failed to load websites",
+      error
+    );
+  }
+}
 // -----------------------------------
 // INGEST WEBSITE
 // -----------------------------------
@@ -138,6 +179,7 @@ ingestBtn.addEventListener(
 
       ingestStatus.innerText =
         data.message;
+      await loadWebsites();
 
     } catch (error) {
 
@@ -153,7 +195,7 @@ ingestBtn.addEventListener(
 // -----------------------------------
 
 async function sendQuestion() {
-
+  const websiteId = websiteSelect.value;
   const question =
     questionInput.value.trim();
 
@@ -167,7 +209,12 @@ async function sendQuestion() {
   questionInput.value = "";
 
   try {
+    if (!websiteId) {
 
+        alert("Please select a website");
+
+        return;
+    }
     const response =
       await fetch(
         "http://127.0.0.1:8000/stream",
@@ -180,6 +227,7 @@ async function sendQuestion() {
           },
 
           body: JSON.stringify({
+            website_id: parseInt(websiteId),
             question: question
           })
         }
@@ -282,3 +330,4 @@ questionInput.addEventListener(
     }
   }
 );
+loadWebsites();

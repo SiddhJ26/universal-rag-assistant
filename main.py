@@ -1,10 +1,25 @@
+from services.crawler_service import (
+    crawl_website
+)
+
+from services.chunking_service import (
+    create_chunks
+)
+
+from services.embedding_service import (
+    build_faiss_index
+)
+from database_helper import(
+    create_website,
+    save_document,
+    save_chunk,
+    get_all_websites
+)
+import json
+import faiss
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from database_helper import create_website
 from pydantic import BaseModel
-
-import subprocess
-import sys
 
 from fastapi.responses import StreamingResponse
 from rag_chatbot import (generate_answer,stream_answer,chat_history,load_indexes)
@@ -45,7 +60,7 @@ class WebsiteRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
-
+    website_id: int
     question: str
 
 
@@ -86,25 +101,63 @@ def ingest_website(
             request.url
         )
         print(
-            f"Createed website with ID: {website_id}"
+            f"Created website with ID: {website_id}"
         )
-        with open("temp_url.txt", "w", encoding="utf-8") as f:
-            f.write(request.url)
+        documents = crawl_website(
+            request.url
+        )
+        for doc in documents:
 
-        subprocess.run(
-            [sys.executable, "crawler.py"],
-            check=True
+            save_document(
+                website_id,
+                doc["url"],
+                doc["content"]
+            )
+        with open(
+            "documents.json",
+            "w",
+            encoding="utf-8"
+        ) as f:
+
+            json.dump(
+                documents,
+                f,
+                indent=2,
+                ensure_ascii=False
+            )
+        chunks = create_chunks(
+            documents
         )
-        subprocess.run(
-            [sys.executable, "chunking.py"],
-            check=True
+        for chunk in chunks:
+
+            save_chunk(
+                website_id,
+                chunk["url"],
+                chunk["chunk"]
+            )
+        with open(
+            "chunks.json",
+            "w",
+            encoding="utf-8"
+        ) as f:
+
+            json.dump(
+                chunks,
+                f,
+                indent=2,
+                ensure_ascii=False
+            )
+        index = build_faiss_index(
+            chunks
         )
-        subprocess.run(
-            [sys.executable, "embedding_index.py"],
-            check=True
+        faiss.write_index(
+            index,
+            f"indexes/{website_id}.faiss"
         )
-        load_indexes()
-        return {"message": "Website ingested successfully!"}
+        return {
+            "website_id": website_id,
+            "website_name": website_name,
+            "message": "Website ingested successfully!"}
 
     except Exception as e:
 
@@ -124,7 +177,7 @@ def chat(
     try:
 
         answer, sources = generate_answer(
-            request.question,chat_history
+            request.website_id,request.question,chat_history
         )
 
         return {
@@ -153,6 +206,11 @@ def stream_chat(
         request:ChatRequest
 ):
     return StreamingResponse(
-        stream_answer(request.question,chat_history),
+        stream_answer(request.website_id, request.question, chat_history),
         media_type="text/plain"
     )
+
+@app.get("/websites")
+def get_websites():
+
+    return get_all_websites()

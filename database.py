@@ -15,7 +15,21 @@ CREATE TABLE IF NOT EXISTS websites (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )
 """)
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS documents (
 
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    website_id INTEGER,
+
+    url TEXT,
+
+    content TEXT,
+
+    FOREIGN KEY (website_id)
+    REFERENCES websites(id)
+)
+""")
 cursor.execute("""
 CREATE TABLE IF NOT EXISTS chunks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

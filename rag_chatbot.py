@@ -17,6 +17,7 @@ from transformers import (
     BitsAndBytesConfig,
     TextIteratorStreamer
 )
+from database_helper import (get_chunks_by_website)
 
 from rank_bm25 import BM25Okapi
 import os
@@ -25,9 +26,6 @@ import os
 # GLOBAL INDEXES
 # -----------------------------------
 
-chunks = []
-index = None
-bm25 = None
 
 
 # -----------------------------------
@@ -71,7 +69,9 @@ def load_indexes():
     index = faiss.read_index(
         "faiss.index"
     )
-
+    print(f"\nLoaded index for website {website_id}")
+    print("Vectors:", index.ntotal)
+    print("DB chunks:", len(chunks))
     tokenized_chunks = [
 
         chunk["chunk"].lower().split()
@@ -163,12 +163,41 @@ print("LLM loaded successfully!")
 # -----------------------------------
 
 def retrieve(
+    website_id,
     query,
-    top_k=2
+    top_k=3
 ):
-    if index is None or bm25 is None:
+
+    chunks = get_chunks_by_website(
+        website_id
+    )
+
+    print("\nDEBUG")
+    print("Website:", website_id)
+    print("DB chunks:", len(chunks))
+
+    if len(chunks) == 0:
+        return [], []
+
+    index = faiss.read_index(
+        f"indexes/{website_id}.faiss"
+    )
+
+    print("FAISS vectors:", index.ntotal)
+    if len(chunks) == 0:
 
         return [], []
+
+    tokenized_chunks = [
+
+        chunk["chunk"].lower().split()
+
+        for chunk in chunks
+    ]
+
+    bm25 = BM25Okapi(
+        tokenized_chunks
+    )
     # ------------------------------
     # QUERY EMBEDDING
     # ------------------------------
@@ -265,19 +294,40 @@ def retrieve(
         key=lambda x: x[0],
         reverse=True
     )
+    print("\nTOP HYBRID RESULTS:\n")
 
+    for score, chunk_data in hybrid_results[:20]:
+
+        print(
+            f"\nRRF Score: {score}"
+        )
+
+        print(
+            chunk_data["url"]
+        )
+
+        print(
+            chunk_data["chunk"][:200]
+        )
+
+        print("-" * 80)
     # ------------------------------
     # TOP CANDIDATES
     # ------------------------------
 
     candidate_chunks = []
 
-    for score, chunk_data in hybrid_results[:20]:
+    for score, chunk_data in hybrid_results[:50]:
 
         candidate_chunks.append(
             chunk_data
         )
+    print("\nTOP HYBRID CANDIDATES")
 
+    for i, (_, chunk) in enumerate(hybrid_results[:10]):
+        print(f"\nCandidate {i+1}")
+        print(chunk["url"])
+        print(chunk["chunk"][:300])
     # ------------------------------
     # RERANKER
     # ------------------------------
@@ -306,7 +356,17 @@ def retrieve(
         key=lambda x: x[0],
         reverse=True
     )
+    print("\nRERANKED RESULTS\n")
 
+    for score, chunk_data in reranked_results[:20]:
+
+        print(f"Score: {score}")
+
+        print(chunk_data["url"])
+
+        print(chunk_data["chunk"][:300])
+
+        print("-" * 80)
     # ------------------------------
     # FINAL RESULTS
     # ------------------------------
@@ -316,14 +376,15 @@ def retrieve(
     retrieved_sources = []
 
     seen_chunks = set()
-
+    seen_urls=set()
     for score, chunk_data in reranked_results:
-
+        if score < 0:
+            continue
         chunk_text = chunk_data["chunk"]
 
         if chunk_text in seen_chunks:
             continue
-
+        
         seen_chunks.add(chunk_text)
 
         retrieved_chunks.append(
@@ -336,7 +397,7 @@ def retrieve(
 
         if len(retrieved_chunks) >= top_k:
             break
-
+    print("Retrieved sources:", retrieved_sources)
     return retrieved_chunks, retrieved_sources
 # -----------------------------------
 # BUILD CHAT MESSAGES
@@ -356,20 +417,42 @@ def build_messages(
             "role": "system",
             "content":
             """
-You are a strict retrieval-based AI assistant.
+You are a retrieval-based question answering system.
+
+Use ONLY the retrieved context.
 
 Rules:
-- Use ONLY the retrieved context.
-- If the answer appears in the context, answer directly.
-- Do NOT say "could be", "might be", "appears to be".
-- Do NOT hedge when the answer is explicitly present.
-- If the context contains names, titles, dates or facts,
-  use them directly.
-- Only say
-  "I could not find that information in the retrieved context."
-  when the answer truly does not appear.
 
-Answer in 2-4 sentences maximum."""
+1. If the answer is explicitly present in the context:
+- Answer directly.
+- Prefer extraction over summarization.
+- Return names, dates, titles, and numbers exactly as written.
+
+2. If the question requires combining information:
+- Combine information from multiple retrieved passages.
+- Use only information present in the context.
+
+3. If the question contains an assumption that is contradicted by the context:
+- Correct the assumption using the context.
+- Do not continue with the incorrect premise.
+
+4. If the context does not contain enough information:
+Output exactly:
+
+This information is not available in the provided context.
+
+5. For questions about current, latest, recent, next, upcoming, or other time-sensitive topics:
+- Answer only if the retrieved context explicitly contains the information.
+- Do not guess or assume.
+
+6. Do not:
+- Use outside knowledge.
+- Speculate.
+- Infer unstated facts.
+- Explain your reasoning.
+- Mention the retrieval process.
+
+Answer as briefly as possible."""
         }
     ]
 
@@ -408,11 +491,13 @@ Question:
 # -----------------------------------
 
 def generate_answer(
+    website_id,
     query,
     chat_history
 ):
 
     retrieved_chunks, sources = retrieve(
+        website_id,
         query
     )
 
@@ -427,9 +512,12 @@ def generate_answer(
             []
         )
 
-    context = "\n\n".join(
-        retrieved_chunks
-    )
+    context = ""
+
+    for i, chunk in enumerate(retrieved_chunks):
+        context += f"\n[CHUNK {i+1}]\n"
+        context += chunk
+        context += "\n"
 
     print("\nRETRIEVED CONTEXT:\n")
 
@@ -475,10 +563,11 @@ def generate_answer(
 
     outputs = model.generate(
         **inputs,
-        max_new_tokens=120,
+        max_new_tokens=60,
         temperature=0.0,
         do_sample=False,
-        repetition_penalty=1.2
+        repetition_penalty=1.2,
+        eos_token_id=tokenizer.eos_token_id
     )
 
     # -----------------------------------
@@ -489,6 +578,9 @@ def generate_answer(
         outputs[0],
         skip_special_tokens=True
     )
+    print("\nRAW MODEL OUTPUT:\n")
+    print(response)
+    print("\n" + "="*100)
 
     # -----------------------------------
     # EXTRACT ANSWER
@@ -528,13 +620,18 @@ def generate_answer(
 # -----------------------------------
 
 def stream_answer(
+    website_id,
     query,
     chat_history
 ):
 
     retrieved_chunks, sources = retrieve(
+        website_id,
         query
     )
+    for i, chunk in enumerate(retrieved_chunks):
+        print("\nCHUNK", i)
+        print(chunk[:300])
 
     if len(retrieved_chunks) == 0:
 
@@ -572,7 +669,9 @@ def stream_answer(
         tokenize=False,
         add_generation_prompt=True
     )
-
+    print("\nFINAL PROMPT:\n")
+    print(text[:5000])
+    print("\n" + "="*100)
     # -----------------------------------
     # TOKENIZE
     # -----------------------------------
@@ -601,13 +700,15 @@ def stream_answer(
 
         streamer=streamer,
 
-        max_new_tokens=250,
+        max_new_tokens=60,
 
         temperature=0.0,
 
         do_sample=False,
 
-        repetition_penalty=1.2
+        repetition_penalty=1.2,
+
+        eos_token_id=tokenizer.eos_token_id
     )
 
     # -----------------------------------
@@ -639,7 +740,9 @@ def stream_answer(
         full_response += token
 
         yield token
-
+    print("\nMODEL RESPONSE:\n")
+    print(full_response)
+    print("\n" + "="*100)
 # ------------------------
 # SEND SOURCES
 # ------------------------
