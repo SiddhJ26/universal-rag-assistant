@@ -2,9 +2,10 @@ import json
 import faiss
 import numpy as np
 import torch
-
+from google import genai
+from dotenv import load_dotenv
 from threading import Thread
-
+import time
 
 from sentence_transformers import (
     SentenceTransformer,
@@ -21,13 +22,211 @@ from database_helper import (get_chunks_by_website)
 
 from rank_bm25 import BM25Okapi
 import os
-
+import re
+from rapidfuzz import process
 # -----------------------------------
 # GLOBAL INDEXES
 # -----------------------------------
+load_dotenv()
+website_vocab = set()
+print("API Key:", os.getenv("GEMINI_API_KEY")[:15])
+client = genai.Client(
+    api_key=os.getenv("GEMINI_API_KEY")
+)
+LLM_PROVIDER = "gemini"
+
+def generate_with_local_model(prompt):
+    messages= [
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ]
+
+    text =tokenizer.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True
+    )
+    inputs = tokenizer(
+        text,
+        return_tensors="pt"
+    ).to(model.device)
+
+    outputs = model.generate(
+        **inputs,
+        max_new_tokens=60,
+        do_sample=False,
+        repetition_penalty=1.2,
+        eos_token_id=tokenizer.eos_token_id
+    )
+
+    response = tokenizer.decode(
+        outputs[0],
+        skip_special_tokens=True
+    )
+
+    answer = response.split(
+        "assistant"
+    )[-1].strip()
+
+    return answer
+def generate_with_gemini(prompt):
+
+    retry_delays = [5, 10]
+
+    for attempt in range(len(retry_delays) + 1):
+
+        try:
+
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt
+            )
+
+            return response.text.strip()
+
+        except Exception as e:
+
+            error_msg = str(e)
+
+            print(f"\nGemini Error: {error_msg}")
+
+            # QUOTA EXCEEDED
+            if (
+                "429" in error_msg
+                or "RESOURCE_EXHAUSTED" in error_msg
+            ):
+
+                print(
+                    "\nGemini quota exceeded. "
+                    "Falling back to local model..."
+                )
+
+                return generate_with_local_model(
+                    prompt
+                )
+
+            # TEMPORARY SERVER ISSUE
+            if (
+                "503" in error_msg
+                or "UNAVAILABLE" in error_msg
+            ):
+
+                if attempt < len(retry_delays):
+
+                    wait_time = retry_delays[attempt]
+
+                    print(
+                        f"Retrying Gemini in {wait_time} seconds..."
+                    )
+
+                    time.sleep(wait_time)
+
+                    continue
+
+                print(
+                    "\nGemini unavailable. "
+                    "Falling back to local model..."
+                )
+
+                return generate_with_local_model(
+                    prompt
+                )
+
+            print(
+                "\nUnknown Gemini error. "
+                "Falling back to local model..."
+            )
+
+            return generate_with_local_model(
+                prompt
+            )
+
+    return generate_with_local_model(prompt)
 
 
+def build_vocabulary(chunks):
 
+    vocab = set()
+
+    QUESTION_WORDS = {
+        "what",
+        "why",
+        "how",
+        "when",
+        "where",
+        "who",
+        "which",
+        "is",
+        "are",
+        "can",
+        "does",
+        "do"
+    }
+
+    vocab.update(QUESTION_WORDS)
+
+    for chunk in chunks:
+
+        text = chunk["chunk"]
+
+        words = re.findall(
+            r"\b[a-zA-Z][a-zA-Z0-9\-]+\b",
+            text
+        )
+
+        for word in words:
+
+            word = word.lower()
+
+            if len(word) >= 3:
+
+                vocab.add(word)
+
+    return vocab
+
+def correct_query_from_vocab(
+    query,
+    threshold=75
+):
+
+    corrected_words = []
+
+    for word in query.split():
+
+        # Ignore tiny words
+        if len(word) <= 2:
+
+            corrected_words.append(word)
+
+            continue
+        if word.lower() in website_vocab:
+            corrected_words.append(word)
+            continue
+        match = process.extractOne(
+            word.lower(),
+            website_vocab
+        )
+        print(f"{word} -> {match}")
+        if (
+            match
+            and match[1] >= threshold
+        ):
+
+            corrected_words.append(
+                match[0]
+            )
+
+        else:
+
+            corrected_words.append(
+                word
+            )
+
+    return " ".join(
+        corrected_words
+    )
 # -----------------------------------
 # LOAD / RELOAD INDEXES
 # -----------------------------------
@@ -69,7 +268,6 @@ def load_indexes():
     index = faiss.read_index(
         "faiss.index"
     )
-    print(f"\nLoaded index for website {website_id}")
     print("Vectors:", index.ntotal)
     print("DB chunks:", len(chunks))
     tokenized_chunks = [
@@ -135,27 +333,33 @@ print("Reranker loaded!")
 MODEL_NAME = (
     "Qwen/Qwen2.5-3B-Instruct"
 )
+LOAD_LOCAL_FALLBACK = True
 
-print("\nLoading tokenizer...")
+if LOAD_LOCAL_FALLBACK:
 
-tokenizer = AutoTokenizer.from_pretrained(
-    MODEL_NAME
-)
+    MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
 
-print("Loading model...")
+    print("Loading tokenizer...")
 
-quant_config = BitsAndBytesConfig(
-    load_in_4bit=True,
-    bnb_4bit_compute_dtype=torch.float16
-)
+    tokenizer = AutoTokenizer.from_pretrained(
+        MODEL_NAME
+    )
 
-model = AutoModelForCausalLM.from_pretrained(
-    MODEL_NAME,
-    quantization_config=quant_config,
-    device_map="auto"
-)
+    print("Loading model...")
 
-print("LLM loaded successfully!")
+    quant_config = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_compute_dtype=torch.float16
+    )
+
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_NAME,
+        quantization_config=quant_config,
+        device_map="auto"
+    )
+
+    print("LLM loaded successfully!")
+
 
 
 # -----------------------------------
@@ -378,8 +582,6 @@ def retrieve(
     seen_chunks = set()
     seen_urls=set()
     for score, chunk_data in reranked_results:
-        if score < 0:
-            continue
         chunk_text = chunk_data["chunk"]
 
         if chunk_text in seen_chunks:
@@ -436,16 +638,20 @@ Rules:
 - Correct the assumption using the context.
 - Do not continue with the incorrect premise.
 
-4. If the context does not contain enough information:
-Output exactly:
+4. If the answer is explicitly present anywhere in the retrieved context:
+- Answer it directly.
+
+5. Only output:
 
 This information is not available in the provided context.
 
-5. For questions about current, latest, recent, next, upcoming, or other time-sensitive topics:
+if the answer cannot be found anywhere in the retrieved context.
+
+6. For questions about current, latest, recent, next, upcoming, or other time-sensitive topics:
 - Answer only if the retrieved context explicitly contains the information.
 - Do not guess or assume.
 
-6. Do not:
+7. Do not:
 - Use outside knowledge.
 - Speculate.
 - Infer unstated facts.
@@ -495,10 +701,33 @@ def generate_answer(
     query,
     chat_history
 ):
+    global website_vocab
 
-    retrieved_chunks, sources = retrieve(
-        website_id,
+    all_chunks = get_chunks_by_website(
+        website_id
+    )
+
+    website_vocab = build_vocabulary(
+        all_chunks
+    )
+    
+    print(
+        f"Vocabulary size: {len(website_vocab)}"
+    )
+    corrected_query = correct_query_from_vocab(query)
+
+    if corrected_query != query:
+        print(f"Original : {query}")
+        print(f"Corrected: {corrected_query}")
+
+    query = corrected_query
+    print(
+        "FINAL QUERY:",
         query
+    )
+    retrieved_chunks, sources = retrieve(
+    website_id, 
+    query                   
     )
 
     # -----------------------------------
@@ -539,12 +768,20 @@ def generate_answer(
     # -----------------------------------
     # APPLY CHAT TEMPLATE
     # -----------------------------------
+    if LLM_PROVIDER == "gemini":
 
-    text = tokenizer.apply_chat_template(
-        messages,
-        tokenize=False,
-        add_generation_prompt=True
-    )
+        text = messages[0]["content"] + "\n\n"
+
+        for msg in messages[1:]:
+            text += msg["content"] + "\n\n"
+
+    else:
+
+        text = tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True
+        )
 
     # -----------------------------------
     # TOKENIZE
@@ -552,43 +789,39 @@ def generate_answer(
     print("\nFINAL PROMPT:\n")
     print(text[:5000])
     print("\n" + "="*100)
-    inputs = tokenizer(
-        text,
-        return_tensors="pt"
-    ).to(model.device)
+    if LLM_PROVIDER == "local":
+
+        inputs = tokenizer(
+            text,
+            return_tensors="pt"
+        ).to(model.device)
 
     # -----------------------------------
     # GENERATE
     # -----------------------------------
 
-    outputs = model.generate(
-        **inputs,
-        max_new_tokens=60,
-        temperature=0.0,
-        do_sample=False,
-        repetition_penalty=1.2,
-        eos_token_id=tokenizer.eos_token_id
-    )
+    if LLM_PROVIDER == "gemini":
 
-    # -----------------------------------
-    # DECODE
-    # -----------------------------------
+        answer = generate_with_gemini(text)
 
-    response = tokenizer.decode(
-        outputs[0],
-        skip_special_tokens=True
-    )
-    print("\nRAW MODEL OUTPUT:\n")
-    print(response)
-    print("\n" + "="*100)
+    else:
 
-    # -----------------------------------
-    # EXTRACT ANSWER
-    # -----------------------------------
+        outputs = model.generate(
+            **inputs,
+            max_new_tokens=60,
+            do_sample=False,
+            repetition_penalty=1.2,
+            eos_token_id=tokenizer.eos_token_id
+        )
 
-    answer = response.split(
-        "assistant"
-    )[-1].strip()
+        response = tokenizer.decode(
+            outputs[0],
+            skip_special_tokens=True
+        )
+
+        answer = response.split(
+            "assistant"
+        )[-1].strip()
 
     # -----------------------------------
     # SAVE MEMORY
@@ -624,11 +857,32 @@ def stream_answer(
     query,
     chat_history
 ):
+    total_start_time = time.time()
+    global website_vocab
+
+    all_chunks = get_chunks_by_website(
+        website_id
+    )
+
+    website_vocab = build_vocabulary(
+        all_chunks
+    )
+    print(
+        f"Vocabulary size: {len(website_vocab)}"
+    )
+    corrected_query = correct_query_from_vocab(query)
+
+    if corrected_query != query:
+        print(f"Original : {query}")
+        print(f"Corrected: {corrected_query}")
+
+    query = corrected_query
 
     retrieved_chunks, sources = retrieve(
         website_id,
         query
     )
+    
     for i, chunk in enumerate(retrieved_chunks):
         print("\nCHUNK", i)
         print(chunk[:300])
@@ -664,11 +918,20 @@ def stream_answer(
     # APPLY CHAT TEMPLATE
     # -----------------------------------
 
-    text = tokenizer.apply_chat_template(
-        messages,
-        tokenize=False,
-        add_generation_prompt=True
-    )
+    if LLM_PROVIDER == "gemini":
+
+        text = messages[0]["content"] + "\n\n"
+
+        for msg in messages[1:]:
+            text += msg["content"] + "\n\n"
+
+    else:
+
+        text = tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True
+        )
     print("\nFINAL PROMPT:\n")
     print(text[:5000])
     print("\n" + "="*100)
@@ -676,70 +939,59 @@ def stream_answer(
     # TOKENIZE
     # -----------------------------------
 
-    inputs = tokenizer(
-        text,
-        return_tensors="pt"
-    ).to(model.device)
+    if LLM_PROVIDER == "local":
+
+        inputs = tokenizer(
+            text,
+            return_tensors="pt"
+        ).to(model.device)
 
     # -----------------------------------
     # STREAMER
     # -----------------------------------
+    if LLM_PROVIDER == "gemini":
 
-    streamer = TextIteratorStreamer(
+        full_response = generate_with_gemini(text)
 
-        tokenizer,
+        yield full_response
 
-        skip_prompt=True,
+        return
+    else:
 
-        skip_special_tokens=True
-    )
+        streamer = TextIteratorStreamer(
+            tokenizer,
+            skip_prompt=True,
+            skip_special_tokens=True
+        )
 
-    generation_kwargs = dict(
+        generation_kwargs = dict(
+            **inputs,
+            streamer=streamer,
+            max_new_tokens=60,
+            do_sample=False,
+            repetition_penalty=1.2,
+            eos_token_id=tokenizer.eos_token_id
+        )
 
-        **inputs,
+        thread = Thread(
+            target=model.generate,
+            kwargs=generation_kwargs
+        )
 
-        streamer=streamer,
+        thread.start()
 
-        max_new_tokens=60,
+        full_response = ""
+        for token in streamer:
 
-        temperature=0.0,
+            token = token.replace("</s>", "")
 
-        do_sample=False,
+            full_response += token
 
-        repetition_penalty=1.2,
-
-        eos_token_id=tokenizer.eos_token_id
-    )
-
-    # -----------------------------------
-    # BACKGROUND THREAD
-    # -----------------------------------
-
-    thread = Thread(
-
-        target=model.generate,
-
-        kwargs=generation_kwargs
-    )
-
-    thread.start()
-
-    full_response = ""
-
+            yield token
     # -----------------------------------
     # STREAM TOKENS
     # -----------------------------------
 
-    for token in streamer:
-
-        token = token.replace(
-            "</s>",
-            ""
-        )
-
-        full_response += token
-
-        yield token
     print("\nMODEL RESPONSE:\n")
     print(full_response)
     print("\n" + "="*100)
