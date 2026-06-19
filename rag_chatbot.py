@@ -29,7 +29,6 @@ from rapidfuzz import process
 # -----------------------------------
 load_dotenv()
 website_vocab = set()
-print("API Key:", os.getenv("GEMINI_API_KEY")[:15])
 client = genai.Client(
     api_key=os.getenv("GEMINI_API_KEY")
 )
@@ -72,7 +71,7 @@ def generate_with_local_model(prompt):
 
     return answer
 def generate_with_gemini(prompt):
-
+    gemini_start= time.time()
     retry_delays = [5, 10]
 
     for attempt in range(len(retry_delays) + 1):
@@ -83,7 +82,11 @@ def generate_with_gemini(prompt):
                 model="gemini-2.5-flash",
                 contents=prompt
             )
-
+            gemini_time = time.time() - gemini_start
+            print(
+                f"Gemini Generation: "
+                f"{gemini_time:.3f}s"
+            )
             return response.text.strip()
 
         except Exception as e:
@@ -192,9 +195,25 @@ def correct_query_from_vocab(
 ):
 
     corrected_words = []
-
+    COMMON_FIXES = {
+    "wat": "what",
+    "waht": "what",
+    "hwo": "how",
+    "membrship": "membership",
+    "memebr": "member",
+    "presdent": "president",
+    "ceoo": "ceo",
+    "benfits": "benefits",
+    "cst": "cost"
+    }
     for word in query.split():
+        if word.lower() in COMMON_FIXES:
 
+            corrected_words.append(
+                COMMON_FIXES[word.lower()]
+            )
+
+            continue
         # Ignore tiny words
         if len(word) <= 2:
 
@@ -208,7 +227,6 @@ def correct_query_from_vocab(
             word.lower(),
             website_vocab
         )
-        print(f"{word} -> {match}")
         if (
             match
             and match[1] >= threshold
@@ -228,75 +246,8 @@ def correct_query_from_vocab(
         corrected_words
     )
 # -----------------------------------
-# LOAD / RELOAD INDEXES
-# -----------------------------------
-
-def load_indexes():
-
-    global chunks
-    global index
-    global bm25
-
-    if (
-        not os.path.exists("chunks.json")
-        or
-        not os.path.exists("faiss.index")
-    ):
-
-        print(
-            "\nNo index files found."
-        )
-
-        chunks = []
-        index = None
-        bm25 = None
-
-        return
-
-    print("\nLoading chunks...")
-
-    with open(
-        "chunks.json",
-        "r",
-        encoding="utf-8"
-    ) as f:
-
-        chunks = json.load(f)
-
-    print("Loading FAISS index...")
-
-    index = faiss.read_index(
-        "faiss.index"
-    )
-    print("Vectors:", index.ntotal)
-    print("DB chunks:", len(chunks))
-    tokenized_chunks = [
-
-        chunk["chunk"].lower().split()
-
-        for chunk in chunks
-    ]
-
-    bm25 = BM25Okapi(
-        tokenized_chunks
-    )
-
-    print(
-        f"Loaded {len(chunks)} chunks"
-    )
-
-    print(
-        f"FAISS vectors: {index.ntotal}"
-    )
-
-    print("BM25 loaded!")
-
-
-# -----------------------------------
 # INITIAL LOAD
 # -----------------------------------
-
-load_indexes()
 
 
 print("Loading embedding model...")
@@ -376,21 +327,17 @@ def retrieve(
         website_id
     )
 
-    print("\nDEBUG")
-    print("Website:", website_id)
-    print("DB chunks:", len(chunks))
-
     if len(chunks) == 0:
         return [], []
 
-    index = faiss.read_index(
+    index_path = (
         f"indexes/{website_id}.faiss"
     )
 
-    print("FAISS vectors:", index.ntotal)
-    if len(chunks) == 0:
-
+    if not os.path.exists(index_path):
         return [], []
+
+    index = faiss.read_index(index_path)
 
     tokenized_chunks = [
 
@@ -405,7 +352,7 @@ def retrieve(
     # ------------------------------
     # QUERY EMBEDDING
     # ------------------------------
-
+    embedding_start = time.time()
     query_embedding = embedding_model.encode(
         [query],
         normalize_embeddings=True
@@ -415,7 +362,8 @@ def retrieve(
         query_embedding,
         dtype=np.float32
     )
-
+    embedding_time = time.time() - embedding_start
+    print(f"Embedding time: {embedding_time:.3f}s")
     query_lower = query.lower()
 
     # ------------------------------
@@ -423,11 +371,12 @@ def retrieve(
     # ------------------------------
 
     faiss_k = 50
-
+    faiss_start = time.time()
     distances, indices = index.search(
         query_embedding,
         faiss_k
     )
+    faiss_time = time.time() - faiss_start
 
     faiss_rank = {}
 
@@ -441,11 +390,11 @@ def retrieve(
     # ------------------------------
 
     query_tokens = query_lower.split()
-
+    bm25_start = time.time()
     bm25_scores = bm25.get_scores(
         query_tokens
     )
-
+    bm25_time = time.time() - bm25_start
     bm25_ranked = np.argsort(
         bm25_scores
     )[::-1][:50]
@@ -498,40 +447,18 @@ def retrieve(
         key=lambda x: x[0],
         reverse=True
     )
-    print("\nTOP HYBRID RESULTS:\n")
-
-    for score, chunk_data in hybrid_results[:20]:
-
-        print(
-            f"\nRRF Score: {score}"
-        )
-
-        print(
-            chunk_data["url"]
-        )
-
-        print(
-            chunk_data["chunk"][:200]
-        )
-
-        print("-" * 80)
     # ------------------------------
     # TOP CANDIDATES
     # ------------------------------
 
     candidate_chunks = []
 
-    for score, chunk_data in hybrid_results[:50]:
+    for score, chunk_data in hybrid_results[:20]:
 
         candidate_chunks.append(
             chunk_data
         )
-    print("\nTOP HYBRID CANDIDATES")
 
-    for i, (_, chunk) in enumerate(hybrid_results[:10]):
-        print(f"\nCandidate {i+1}")
-        print(chunk["url"])
-        print(chunk["chunk"][:300])
     # ------------------------------
     # RERANKER
     # ------------------------------
@@ -544,11 +471,11 @@ def retrieve(
             query,
             chunk_data["chunk"]
         ])
-
+    rerank_start = time.time()
     rerank_scores = reranker.predict(
         rerank_pairs
     )
-
+    rerank_time = time.time() - rerank_start
     reranked_results = list(
         zip(
             rerank_scores,
@@ -560,17 +487,6 @@ def retrieve(
         key=lambda x: x[0],
         reverse=True
     )
-    print("\nRERANKED RESULTS\n")
-
-    for score, chunk_data in reranked_results[:20]:
-
-        print(f"Score: {score}")
-
-        print(chunk_data["url"])
-
-        print(chunk_data["chunk"][:300])
-
-        print("-" * 80)
     # ------------------------------
     # FINAL RESULTS
     # ------------------------------
@@ -580,7 +496,6 @@ def retrieve(
     retrieved_sources = []
 
     seen_chunks = set()
-    seen_urls=set()
     for score, chunk_data in reranked_results:
         chunk_text = chunk_data["chunk"]
 
@@ -599,7 +514,29 @@ def retrieve(
 
         if len(retrieved_chunks) >= top_k:
             break
-    print("Retrieved sources:", retrieved_sources)
+    print("\n===== RETRIEVAL LATENCY =====")
+
+    print(
+        f"Embedding : "
+        f"{embedding_time:.3f}s"
+    )
+
+    print(
+        f"FAISS     : "
+        f"{faiss_time:.3f}s"
+    )
+
+    print(
+        f"BM25      : "
+        f"{bm25_time:.3f}s"
+    )
+
+    print(
+        f"Reranker  : "
+        f"{rerank_time:.3f}s"
+    )
+
+    print("============================")
     return retrieved_chunks, retrieved_sources
 # -----------------------------------
 # BUILD CHAT MESSAGES
@@ -702,7 +639,7 @@ def generate_answer(
     chat_history
 ):
     global website_vocab
-
+    total_start = time.time()
     all_chunks = get_chunks_by_website(
         website_id
     )
@@ -713,8 +650,10 @@ def generate_answer(
     
     print(
         f"Vocabulary size: {len(website_vocab)}"
-    )
+    )    
+    correction_start = time.time()
     corrected_query = correct_query_from_vocab(query)
+    correction_time = time.time() - correction_start
 
     if corrected_query != query:
         print(f"Original : {query}")
@@ -722,19 +661,37 @@ def generate_answer(
 
     query = corrected_query
     print(
+        f"Query Correction: " 
+        f"Correction time: {correction_time:.3f}s"
+    )
+    print(
         "FINAL QUERY:",
         query
     )
+    retrieval_start = time.time()
     retrieved_chunks, sources = retrieve(
     website_id, 
     query                   
     )
-
+    retrieval_time = time.time() - retrieval_start
+    print(
+        f"Retrieval: "
+        f"Retrieval time: {retrieval_time:.3f}s"
+    )
     # -----------------------------------
     # EMPTY RETRIEVAL
     # -----------------------------------
 
     if len(retrieved_chunks) == 0:
+
+        total_time = (
+            time.time() - total_start
+        )
+
+        print(
+            f"TOTAL LATENCY: "
+            f"{total_time:.3f}s"
+        )
 
         return (
             "I could not find relevant information.",
@@ -747,12 +704,6 @@ def generate_answer(
         context += f"\n[CHUNK {i+1}]\n"
         context += chunk
         context += "\n"
-
-    print("\nRETRIEVED CONTEXT:\n")
-
-    print(context)
-
-    print("\n" + "=" * 80)
 
     # -----------------------------------
     # BUILD PROMPT
@@ -786,9 +737,6 @@ def generate_answer(
     # -----------------------------------
     # TOKENIZE
     # -----------------------------------
-    print("\nFINAL PROMPT:\n")
-    print(text[:5000])
-    print("\n" + "="*100)
     if LLM_PROVIDER == "local":
 
         inputs = tokenizer(
@@ -801,8 +749,13 @@ def generate_answer(
     # -----------------------------------
 
     if LLM_PROVIDER == "gemini":
-
+        generation_start = time.time()
         answer = generate_with_gemini(text)
+        generation_time = time.time() - generation_start
+        print(
+            f"LLM Generation: "
+            f"{generation_time:.3f}s"
+        )
 
     else:
 
@@ -844,8 +797,31 @@ def generate_answer(
     unique_sources = list(
     dict.fromkeys(sources)
     )
+    total_time = time.time() - total_start
 
-    return answer, unique_sources
+    print("\n========== LATENCY ==========")
+
+    print(
+        f"Correction : "
+        f"{correction_time:.3f}s"
+    )
+
+    print(
+        f"Retrieval  : "
+        f"{retrieval_time:.3f}s"
+    )
+
+    print(
+        f"Generation : "
+        f"{generation_time:.3f}s"
+    )
+
+    print(
+        f"Total      : "
+        f"{total_time:.3f}s"
+    )
+
+    print("=============================")
 
 
 # -----------------------------------
@@ -857,7 +833,7 @@ def stream_answer(
     query,
     chat_history
 ):
-    total_start_time = time.time()
+    total_start = time.time()
     global website_vocab
 
     all_chunks = get_chunks_by_website(
@@ -882,10 +858,6 @@ def stream_answer(
         website_id,
         query
     )
-    
-    for i, chunk in enumerate(retrieved_chunks):
-        print("\nCHUNK", i)
-        print(chunk[:300])
 
     if len(retrieved_chunks) == 0:
 
@@ -896,12 +868,6 @@ def stream_answer(
     context = "\n\n".join(
         retrieved_chunks
     )
-
-    print("\nRETRIEVED CONTEXT:\n")
-
-    print(context)
-
-    print("\n" + "=" * 80)
 
     # -----------------------------------
     # BUILD PROMPT
@@ -932,9 +898,6 @@ def stream_answer(
             tokenize=False,
             add_generation_prompt=True
         )
-    print("\nFINAL PROMPT:\n")
-    print(text[:5000])
-    print("\n" + "="*100)
     # -----------------------------------
     # TOKENIZE
     # -----------------------------------
@@ -954,8 +917,6 @@ def stream_answer(
         full_response = generate_with_gemini(text)
 
         yield full_response
-
-        return
     else:
 
         streamer = TextIteratorStreamer(
@@ -991,10 +952,6 @@ def stream_answer(
     # -----------------------------------
     # STREAM TOKENS
     # -----------------------------------
-
-    print("\nMODEL RESPONSE:\n")
-    print(full_response)
-    print("\n" + "="*100)
 # ------------------------
 # SEND SOURCES
 # ------------------------
@@ -1028,7 +985,11 @@ def stream_answer(
 
         "content": full_response
     })
+    total_latency = time.time() - total_start
 
+    print("\n===== TOTAL LATENCY =====")
+    print(f"Total Time : {total_latency:.3f}s")
+    print("=========================\n")
 
 # -----------------------------------
 # TERMINAL CHAT LOOP

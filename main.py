@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from fastapi.responses import StreamingResponse
-from rag_chatbot import (generate_answer,stream_answer,chat_history,load_indexes)
+from rag_chatbot import (generate_answer,stream_answer,chat_history)
 
 
 # -----------------------------------
@@ -205,6 +205,7 @@ def chat(
 def stream_chat(
         request:ChatRequest
 ):
+    
     return StreamingResponse(
         stream_answer(request.website_id, request.question, chat_history),
         media_type="text/plain"
